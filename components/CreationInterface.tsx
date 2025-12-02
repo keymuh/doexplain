@@ -9,11 +9,12 @@ interface CreationInterfaceProps {
     isGenerating: boolean;
     progress?: number;
     status?: string;
+    initialTopic?: string;
 }
 
-export function CreationInterface({ onGenerate, isGenerating, progress = 0, status = "" }: CreationInterfaceProps) {
+export function CreationInterface({ onGenerate, isGenerating, progress = 0, status = "", initialTopic = "" }: CreationInterfaceProps) {
     // ... existing state ...
-    const [topic, setTopic] = useState("");
+    const [topic, setTopic] = useState(initialTopic);
     const [type, setType] = useState<"video" | "podcast">("video");
     const [length, setLength] = useState<"short" | "medium" | "long">("medium");
     const [showAdvanced, setShowAdvanced] = useState(false);

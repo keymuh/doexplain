@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { VideoPlayer } from "@/components/video/VideoPlayer";
 import { cn } from "@/lib/utils";
 import { ThumbsUp, MessageCircle, Share2, Download, RotateCcw, MoreHorizontal, Heart } from "lucide-react";
@@ -16,6 +16,28 @@ interface ProjectWorkspaceProps {
 
 export function ProjectWorkspace({ deck, script, research, topic, audioUrl }: ProjectWorkspaceProps) {
     const [liked, setLiked] = useState(false);
+    const [blobUrl, setBlobUrl] = useState<string | undefined>(undefined);
+
+    // Convert base64 audio to Blob URL for better performance/reliability
+    useEffect(() => {
+        if (audioUrl && audioUrl.startsWith('data:audio')) {
+            fetch(audioUrl)
+                .then(res => res.blob())
+                .then(blob => {
+                    const url = URL.createObjectURL(blob);
+                    setBlobUrl(url);
+                })
+                .catch(err => console.error("Error converting audio to blob:", err));
+        } else {
+            setBlobUrl(audioUrl);
+        }
+
+        return () => {
+            if (blobUrl && blobUrl.startsWith('blob:')) {
+                URL.revokeObjectURL(blobUrl);
+            }
+        };
+    }, [audioUrl]);
 
     const handleDownload = () => {
         const projectData = {
@@ -37,7 +59,7 @@ export function ProjectWorkspace({ deck, script, research, topic, audioUrl }: Pr
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
 
-        toast.success("Project downloaded successfully!");
+        toast.success("Project saved as JSON!");
     };
 
     return (
@@ -48,7 +70,7 @@ export function ProjectWorkspace({ deck, script, research, topic, audioUrl }: Pr
                 <div className="lg:w-2/3 flex flex-col gap-6">
                     {/* Video Player Container */}
                     <div className="bg-black rounded-xl overflow-hidden shadow-2xl aspect-video relative group">
-                        <VideoPlayer deck={deck} audioUrl={audioUrl} />
+                        <VideoPlayer deck={deck} audioUrl={blobUrl} />
                     </div>
 
                     {/* Video Info & Actions */}
@@ -93,9 +115,10 @@ export function ProjectWorkspace({ deck, script, research, topic, audioUrl }: Pr
                                 <button
                                     onClick={handleDownload}
                                     className="px-4 py-2 bg-secondary rounded-full flex items-center gap-2 text-sm font-medium hover:bg-secondary/80 transition-colors"
+                                    title="Save project data (JSON)"
                                 >
                                     <Download className="h-4 w-4" />
-                                    Download
+                                    Save Project
                                 </button>
 
                                 <button className="p-2 bg-secondary rounded-full hover:bg-secondary/80 transition-colors">

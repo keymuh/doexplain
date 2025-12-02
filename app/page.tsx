@@ -2,8 +2,10 @@
 
 import { useState } from "react";
 import { Navigation } from "@/components/Navigation";
-import { CreationInterface } from "@/components/CreationInterface";
-import { ProjectWorkspace } from "@/components/ProjectWorkspace";
+import { ExplainerGenerator } from "@/components/ExplainerGenerator";
+// import { ProjectWorkspace } from "@/components/ProjectWorkspace"; // Replaced by VideoPlayerLayout
+import { VideoPlayerLayout } from "@/components/VideoPlayerLayout";
+import { LandingPage } from "@/components/LandingPage";
 import { saveProject } from "@/lib/storage";
 import { toast } from "sonner";
 
@@ -12,6 +14,15 @@ export default function Home() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [generationStatus, setGenerationStatus] = useState("");
   const [progress, setProgress] = useState(0);
+
+  // New State for Landing Page
+  const [showLanding, setShowLanding] = useState(true);
+  const [initialTopic, setInitialTopic] = useState("");
+
+  const handleStartCreate = (topic: string = "") => {
+    setInitialTopic(topic);
+    setShowLanding(false);
+  };
 
   const handleGenerate = async (inputData: any) => {
     setIsGenerating(true);
@@ -94,39 +105,40 @@ export default function Home() {
     }
   };
 
+  // 1. Show Video Player Layout if data exists
+  if (generatedData?.deck) {
+    return (
+      <VideoPlayerLayout
+        title={generatedData.topic}
+        deck={generatedData.deck}
+        audioUrl={generatedData.audioUrl}
+      // script={generatedData.script} // Can be added later if needed
+      // research={generatedData.research} // Can be added later if needed
+      />
+    );
+  }
+
+  // 2. Show Landing Page initially
+  if (showLanding) {
+    return <LandingPage onStartCreate={handleStartCreate} />;
+  }
+
+  // 3. Show Explainer Generator (New Creation Interface)
   return (
-    <main className="min-h-screen bg-background text-foreground selection:bg-primary/30 pb-20">
+    <main className="min-h-screen bg-[#0F1014] text-white selection:bg-blue-500/30 pb-20">
       <Navigation />
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12">
+        <div className="flex flex-col items-center justify-center min-h-[60vh]">
 
-        {!generatedData?.deck ? (
-          <div className="flex flex-col items-center justify-center min-h-[60vh]">
-            <div className="text-center mb-10 space-y-4">
-              <h1 className="text-5xl md:text-7xl font-bold tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-primary to-purple-400">
-                DoExplainer
-              </h1>
-              <p className="text-xl text-muted-foreground max-w-2xl mx-auto">
-                Turn any topic into an engaging video, podcast, or presentation in seconds.
-              </p>
-            </div>
-
-            <CreationInterface
-              onGenerate={handleGenerate}
-              isGenerating={isGenerating}
-              progress={progress}
-              status={generationStatus}
-            />
-          </div>
-        ) : (
-          <ProjectWorkspace
-            topic={generatedData.topic}
-            deck={generatedData.deck}
-            script={generatedData.script}
-            research={generatedData.research}
+          <ExplainerGenerator
+            onGenerate={handleGenerate}
+            isGenerating={isGenerating}
+            progress={progress}
+            status={generationStatus}
+            initialTopic={initialTopic}
           />
-        )}
-
+        </div>
       </div>
     </main>
   );

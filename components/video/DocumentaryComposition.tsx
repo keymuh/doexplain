@@ -1,4 +1,4 @@
-import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig, interpolate, Img } from "remotion";
+import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig, interpolate, Img, Audio } from "remotion";
 
 // ... imports remain same
 
@@ -29,7 +29,7 @@ export const DocumentaryComposition = ({ deck, audioUrl }: { deck: any, audioUrl
                     </Sequence>
                 );
             })}
-            {audioUrl && <audio src={audioUrl} />}
+            {audioUrl && <Audio src={audioUrl} />}
         </AbsoluteFill>
     );
 };

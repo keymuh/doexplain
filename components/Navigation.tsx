@@ -3,12 +3,23 @@
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, PlaySquare, Compass, Users, User, Menu, X } from "lucide-react";
+import { useTheme } from "next-themes";
+import { Home, PlaySquare, Compass, Users, User, Menu, X, Sun, Moon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export function Navigation() {
+    const { theme, setTheme } = useTheme();
+    const [mounted, setMounted] = useState(false);
     const [isOpen, setIsOpen] = useState(false);
     const pathname = usePathname();
+
+    useState(() => {
+        setMounted(true);
+    });
+
+    if (!mounted) {
+        return null;
+    }
 
     const navItems = [
         { href: "/", label: "Home / Create", icon: Home },
@@ -28,10 +39,11 @@ export function Navigation() {
                 <div className="flex items-center justify-between h-16">
                     {/* Logo */}
                     <Link href="/" className="flex items-center gap-2">
-                        <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center text-primary-foreground font-bold text-xl">
-                            D
-                        </div>
-                        <span className="font-bold text-xl tracking-tight">DoExplainer</span>
+                        <img
+                            src={theme === "dark" ? "/logo-white.png" : "/logo-blue.png"}
+                            alt="DoExplainer Logo"
+                            className="h-8 w-auto object-contain"
+                        />
                     </Link>
 
                     {/* Desktop Nav */}
@@ -61,6 +73,13 @@ export function Navigation() {
                         <Link href="/login" className="hidden md:flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors">
                             Sign In
                         </Link>
+                        <button
+                            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+                            className="hidden md:flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors p-2"
+                        >
+                            {theme === "dark" ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+                        </button>
+
                         <button className="hidden md:flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors">
                             <div className="w-8 h-8 rounded-full bg-secondary flex items-center justify-center border border-border">
                                 <User className="h-4 w-4" />

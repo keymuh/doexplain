@@ -1,5 +1,6 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
-import { getAllAudioBase64 } from 'google-tts-api';
+import * as fs from 'fs';
+import * as path from 'path';
 
 export type PipelineStage =
     | "topic-understanding"
@@ -7,13 +8,18 @@ export type PipelineStage =
     | "deck-generation"
     | "script-storyboard"
     | "video-generation"
-    | "export";
+    | "export"
+    | "complete";
 
 export interface PipelineUpdate {
     stage: PipelineStage;
     progress: number;
     message: string;
     data?: any;
+    deck?: any;
+    script?: string;
+    research?: any;
+    audioUrl?: string;
 }
 
 // Initialize Gemini
@@ -29,7 +35,7 @@ Your content must be:
 `;
 
 export async function* runPipeline(topic: string, options: any): AsyncGenerator<PipelineUpdate, any, unknown> {
-    // Use available model from list_models.js
+    // Use available model
     const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash-001", systemInstruction: EDU_GUIDE_PERSONA });
 
     // Stage 1: Topic Understanding & Structure Planning
@@ -56,7 +62,7 @@ export async function* runPipeline(topic: string, options: any): AsyncGenerator<
       ${isDeepDive ? "CRITICAL: This is a DEEP DIVE. You MUST generate 20 distinct sections to cover every angle." : ""}
       `;
 
-        const result1 = await model.generateContent(prompt1);
+        const result1 = await generateWithRetry(model, prompt1);
         const text1 = result1.response.text();
         topicAnalysis = extractJSON(text1);
         if (!topicAnalysis) throw new Error("Failed to parse topic analysis");
@@ -80,7 +86,7 @@ export async function* runPipeline(topic: string, options: any): AsyncGenerator<
     - timeline: array of { date: string, event: string }
     - expertQuotes: array of { author: string, quote: string }`;
 
-        const result2 = await model.generateContent(prompt2);
+        const result2 = await generateWithRetry(model, prompt2);
         const text2 = result2.response.text();
         researchData = extractJSON(text2);
     } catch (e) {
@@ -98,9 +104,32 @@ export async function* runPipeline(topic: string, options: any): AsyncGenerator<
                 cleanText = cleanText.substring(firstOpen, lastClose + 1);
             }
             return JSON.parse(cleanText);
-        } catch (e) {
-            console.error("JSON Parse Error:", e);
-            return null;
+        } catch (e: any) {
+            console.error("JSON Parse Error:", e.message);
+            // Attempt basic repair: unquoted keys
+            try {
+                let cleanText = text.replace(/```json\n?|`\n?```/g, "").trim();
+                const firstOpen = cleanText.indexOf('{');
+                const lastClose = cleanText.lastIndexOf('}');
+                if (firstOpen !== -1 && lastClose !== -1) {
+                    cleanText = cleanText.substring(firstOpen, lastClose + 1);
+                }
+                // Fix unquoted keys
+                const repaired = cleanText.replace(/([{,]\s*)([a-zA-Z0-9_]+?)\s*:/g, '$1"$2":');
+                return JSON.parse(repaired);
+            } catch (retryError) {
+                console.error("JSON Repair Failed.");
+                if (e.message.includes("position")) {
+                    const match = e.message.match(/position (\d+)/);
+                    if (match) {
+                        const pos = parseInt(match[1]);
+                        const start = Math.max(0, pos - 50);
+                        const end = Math.min(text.length, pos + 50);
+                        console.error("Error Context:", text.substring(start, end));
+                    }
+                }
+                return null;
+            }
         }
     }
 
@@ -113,9 +142,9 @@ export async function* runPipeline(topic: string, options: any): AsyncGenerator<
         const isMedium = options.length === "medium";
 
         if (isDeepDive || isMedium) {
-            // CHUNKED GENERATION FOR DEEP DIVE & MEDIUM
+            // CHUNKED GENERATION
             const sections = topicAnalysis.structureOutline || [];
-            const batchSize = 2; // Process 2 sections at a time for better detail
+            const batchSize = 2;
 
             for (let i = 0; i < sections.length; i += batchSize) {
                 const batchSections = sections.slice(i, i + batchSize);
@@ -134,7 +163,7 @@ export async function* runPipeline(topic: string, options: any): AsyncGenerator<
                 CRITICAL INSTRUCTION:
                 - Generate EXACTLY 8 slides per section.
                 - Focus on HIGH-FIDELITY VISUALS.
-                - **NO DIAGRAMS OR CHARTS**: The image generator fails at text.
+                - **NO DIAGRAMS OR CHARTS**.
                 - **USE ABSTRACT/PHOTOREALISTIC IMAGERY**.
 
                 Output VALID JSON object with a "slides" array. Each slide object must have:
@@ -142,14 +171,10 @@ export async function* runPipeline(topic: string, options: any): AsyncGenerator<
                   - title: string (Short headline)
                   - content: string (MAX 15 words. Key insight.)
                   - visualPrompt: Detailed image prompt.
-                  - 'stat': "A minimal abstract 3D background..."
-                  - 'map': "A high-resolution satellite map..."
-                  - 'infographic': "A clean, modern 3D object..."
-                  - 'split-dark': "A dramatic, high-contrast portrait..."
                   - statistics: optional array of { label: string, value: string }
                 - speakerNotes: string (The exact script line for this slide, approx 60-80 words. BE DETAILED.)`;
 
-                const resultBatch = await model.generateContent(prompt3Batch);
+                const resultBatch = await generateWithRetry(model, prompt3Batch);
                 const textBatch = resultBatch.response.text();
                 const batchData = extractJSON(textBatch);
 
@@ -158,7 +183,7 @@ export async function* runPipeline(topic: string, options: any): AsyncGenerator<
                 }
             }
         } else {
-            // SINGLE PASS FOR SHORT
+            // SINGLE PASS
             const slideCount = 10;
             const prompt3 = `Create a MASTER CLASS presentation deck for "${topic}".
             Format: ${options.type}. Length: ${options.length} (TARGET: EXACTLY ${slideCount} SLIDES).
@@ -176,14 +201,10 @@ export async function* runPipeline(topic: string, options: any): AsyncGenerator<
               - title: string (Short headline)
               - content: string (MAX 15 words. Key insight.)
               - visualPrompt: Detailed image prompt.
-              - 'stat': "A minimal abstract 3D background..."
-              - 'map': "A high-resolution satellite map..."
-              - 'infographic': "A clean, modern 3D object..."
-              - 'split-dark': "A dramatic, high-contrast portrait..."
               - statistics: optional array of { label: string, value: string }
             - speakerNotes: string (The exact script line for this slide, approx 40-60 words)`;
 
-            const result3 = await model.generateContent(prompt3);
+            const result3 = await generateWithRetry(model, prompt3);
             const text3 = result3.response.text();
             const singlePassDeck = extractJSON(text3);
             if (singlePassDeck && singlePassDeck.slides) {
@@ -198,49 +219,24 @@ export async function* runPipeline(topic: string, options: any): AsyncGenerator<
         // Enhance deck with Pollinations.ai images
         if (deck.slides) {
             deck.slides = deck.slides.map((slide: any) => {
-                // Base suffix for all images - emphasizing quality and realism
                 let promptSuffix = "photorealistic 4k highly detailed sharp focus cinematic lighting no text textless clean";
-                let width = 1280;
-                let height = 720;
+                if (slide.type === 'stat') promptSuffix = "minimal abstract 3D geometric shapes dark background 8k";
+                if (slide.type === 'map') promptSuffix = "high resolution satellite map view detailed earth texture";
 
-                if (slide.type === 'infographic' || slide.type === 'stat' || slide.type === 'map') {
-                    // Force abstract/clean look for data slides to avoid text generation
-                    promptSuffix += " abstract 3D render clean minimalist white background no text no labels no charts no diagrams";
-                } else if (slide.type === 'quote') {
-                    promptSuffix += " minimal typography portrait photography dark background dramatic lighting";
-                } else if (slide.type === 'split-dark') {
-                    promptSuffix += " cinematic lighting realistic photography award winning dark mood 8k";
-                } else {
-                    slide.type = 'photo'; // Default
-                    promptSuffix += " cinematic lighting realistic photography award winning 8k masterpiece";
-                }
-
-                const encodedPrompt = encodeURIComponent(`${slide.visualPrompt} ${options.style} style ${promptSuffix} `);
-                // Use 'flux' model for better quality and realism
-                return {
-                    ...slide,
-                    imageUrl: `https://image.pollinations.ai/prompt/${encodedPrompt}?width=${width}&height=${height}&nologo=true&model=flux`
-                };
+                const safePrompt = encodeURIComponent(`${slide.visualPrompt} ${promptSuffix}`);
+                const seed = Math.floor(Math.random() * 1000);
+                slide.imageUrl = `https://image.pollinations.ai/prompt/${safePrompt}?width=1920&height=1080&seed=${seed}&nologo=true`;
+                return slide;
             });
         }
 
-    } catch (e: any) {
+    } catch (e) {
         console.error("Stage 3 Error", e);
-        deck = {
-            slides: [
-                {
-                    title: "Generation Error",
-                    content: `Failed to generate slides. Error: ${e.message}.`,
-                    type: "title",
-                    visualPrompt: "Error screen",
-                    imageUrl: "https://image.pollinations.ai/prompt/error?width=1280&height=720&nologo=true"
-                }
-            ]
-        };
+        deck = { slides: [{ title: "Error", content: "Failed to generate deck.", type: "title" }] };
     }
 
-    // Stage 4: Script & Audio (Using Speaker Notes from Deck)
-    yield { stage: "script-storyboard", progress: 70, message: "Synthesizing narration audio..." };
+    // Stage 4: Script & Audio (Gemini TTS v2)
+    yield { stage: "script-storyboard", progress: 70, message: "Synthesizing narration audio (Gemini Voice)..." };
 
     let script = "";
     let audioUrl = "";
@@ -252,23 +248,110 @@ export async function* runPipeline(topic: string, options: any): AsyncGenerator<
             script = "Welcome to this explainer video. Let's dive in.";
         }
 
-        // Generate Audio URL (TTS) - FULL AUDIO via Base64
+        // Generate Audio URL (Gemini TTS v2)
         if (script.length > 0) {
-            console.log("Starting TTS generation for script length:", script.length);
-            const audioBase64List = await getAllAudioBase64(script, {
-                lang: 'en',
-                slow: false,
-                host: 'https://translate.google.com',
-                timeout: 20000, // Increased timeout
-            });
+            console.log("Starting Gemini TTS generation (v2)...");
 
-            console.log("TTS generation complete. Chunks:", audioBase64List.length);
+            const isPodcast = options.type === "podcast";
 
-            // Concatenate all base64 strings
-            const fullBase64 = audioBase64List.map(item => item.base64).join('');
-            console.log("Full Base64 length:", fullBase64.length);
+            let ttsPrompt = "";
+            if (isPodcast) {
+                ttsPrompt = `Generate a podcast-style audio conversation based on this script. 
+                 Use two distinct voices (Speaker 1 and Speaker 2) to make it engaging and dynamic.
+                 
+                 Script:
+                 ${script}`;
+            } else {
+                ttsPrompt = `Generate a professional, single-speaker narration audio for this video script.
+                 Voice: Professional, Clear, Engaging.
+                 
+                 Script:
+                 ${script}`;
+            }
 
-            audioUrl = `data:audio/mp3;base64,${fullBase64}`;
+            try {
+                // Use the preview model specifically for TTS
+                const audioModel = genAI.getGenerativeModel({
+                    model: "gemini-2.5-flash-preview-tts",
+                    generationConfig: {
+                        responseModalities: ["AUDIO"],
+                        speechConfig: {
+                            voiceConfig: {
+                                prebuiltVoiceConfig: {
+                                    voiceName: isPodcast ? "Aoede" : "Fenrir", // Aoede (Deep), Kore (Calm), Puck (Energetic), Charon (Deep), Fenrir (Deep)
+                                },
+                            },
+                        },
+                    } as any
+                });
+
+                const result = await generateWithRetry(audioModel, ttsPrompt);
+                const response = await result.response;
+
+                const candidates = response.candidates;
+                if (candidates && candidates.length > 0) {
+                    const parts = candidates[0].content.parts;
+                    const audioPart = parts.find((p: any) => p.inlineData && p.inlineData.mimeType.startsWith("audio"));
+
+                    if (audioPart && audioPart.inlineData) {
+                        const base64Audio = audioPart.inlineData.data;
+
+                        // Convert PCM to MP3 using lamejs
+                        // Note: lamejs module export is broken in this environment, so we load the bundle manually.
+                        const lamePath = path.join(process.cwd(), 'node_modules', 'lamejs', 'lame.all.js');
+                        const lameCode = fs.readFileSync(lamePath, 'utf8');
+                        // @ts-ignore
+                        eval(lameCode);
+                        // @ts-ignore
+                        const lame = new lamejs();
+
+                        const sampleRate = 24000;
+                        const channels = 1;
+                        const kbps = 128;
+
+                        const mp3encoder = new lame.Mp3Encoder(channels, sampleRate, kbps);
+                        const mp3Data = [];
+
+                        const pcmBuffer = Buffer.from(base64Audio, 'base64');
+                        // lamejs expects Int16Array
+                        const samples = new Int16Array(pcmBuffer.buffer, pcmBuffer.byteOffset, pcmBuffer.length / 2);
+
+                        const mp3buf = mp3encoder.encodeBuffer(samples);
+                        if (mp3buf.length > 0) {
+                            mp3Data.push(mp3buf);
+                        }
+                        const mp3end = mp3encoder.flush();
+                        if (mp3end.length > 0) {
+                            mp3Data.push(mp3end);
+                        }
+
+                        // Convert Int8Array chunks to Buffer
+                        const mp3Blob = Buffer.concat(mp3Data.map((buf: any) => Buffer.from(buf)));
+
+                        const timestamp = Date.now();
+                        const audioFileName = `audio_${timestamp}.mp3`;
+                        const audioOutputPath = path.join(process.cwd(), 'public', 'audio', audioFileName);
+
+                        // Ensure directory exists
+                        const audioDir = path.dirname(audioOutputPath);
+                        if (!fs.existsSync(audioDir)) {
+                            fs.mkdirSync(audioDir, { recursive: true });
+                        }
+
+                        fs.writeFileSync(audioOutputPath, mp3Blob);
+                        console.log("Gemini TTS complete. Saved MP3 to:", audioOutputPath);
+
+                        audioUrl = `/audio/${audioFileName}`;
+                    } else {
+                        console.warn("No audio part found in Gemini response.");
+                    }
+                }
+
+            } catch (ttsError) {
+                console.error("Gemini TTS failed:", ttsError);
+            }
+        } else {
+            console.warn("Script is empty, skipping TTS.");
         }
 
     } catch (e) {
@@ -276,28 +359,28 @@ export async function* runPipeline(topic: string, options: any): AsyncGenerator<
         script = "Script generation failed.";
     }
 
-    // Stage 5: Video Generation (Simulated)
-    yield { stage: "video-generation", progress: 90, message: "Rendering final explainer..." };
-    await new Promise(r => setTimeout(r, 1500));
-
-    // Stage 6: Export
-    yield { stage: "export", progress: 100, message: "Finalizing..." };
-
-    const finalData = {
-        topicAnalysis,
-        researchData,
+    yield {
+        stage: "complete",
+        progress: 100,
+        message: "Video generation complete!",
         deck,
         script,
-        videoUrl: "/mock-video.mp4",
+        research: researchData,
         audioUrl
     };
+}
 
-    yield {
-        stage: "export",
-        progress: 100,
-        message: "Generation complete!",
-        ...finalData
-    };
-
-    return finalData;
+// Helper to retry Gemini API calls on overload (429/503)
+async function generateWithRetry(model: any, prompt: string, retries = 3, delay = 2000): Promise<any> {
+    try {
+        return await model.generateContent(prompt);
+    } catch (error: any) {
+        const isOverload = error.message?.includes("429") || error.message?.includes("503") || error.status === 429 || error.status === 503;
+        if (retries > 0 && isOverload) {
+            console.warn(`Gemini API Overload (${error.status}). Retrying in ${delay}ms... (${retries} attempts left)`);
+            await new Promise(resolve => setTimeout(resolve, delay));
+            return generateWithRetry(model, prompt, retries - 1, delay * 2);
+        }
+        throw error;
+    }
 }
